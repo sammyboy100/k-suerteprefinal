@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pencil, Check, X, Plus, Trash2, Trophy, Gift, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -6,120 +6,277 @@ import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { supabase } from "@/lib/supabase";
 
-interface Prize {
+type Tier = "Gratis" | "Premium" | "VIP";
+
+interface PrizeRow {
   id: number;
   name: string;
   description: string;
   value: string;
 }
 
-interface Winner {
+interface WinnerRow {
   id: number;
   name: string;
   prize: string;
   date: string;
 }
 
-interface Benefit {
+interface BenefitRow {
   id: number;
   title: string;
   description: string;
-  tier: "Gratis" | "Premium" | "VIP";
+  tier: Tier;
 }
 
-const initialPrizes: Prize[] = [
-  { id: 1, name: "Entradas BLACKPINK Lima", description: "2 entradas VIP para el concierto", value: "S/2,500" },
-  { id: 2, name: "Lightstick BTS Oficial", description: "Army Bomb versión 4", value: "S/180" },
-  { id: 3, name: "Meet & Greet SEVENTEEN", description: "Experiencia exclusiva con el grupo", value: "S/5,000" },
-];
-
-const initialWinners: Winner[] = [
-  { id: 1, name: "María García", prize: "Entradas BLACKPINK", date: "15 Ene 2026" },
-  { id: 2, name: "Carlos López", prize: "Album BTS Anthology", date: "10 Ene 2026" },
-  { id: 3, name: "Lucía Rodríguez", prize: "Lightstick TWICE", date: "05 Ene 2026" },
-];
-
-const initialBenefits: Benefit[] = [
-  { id: 1, title: "1 Sorteo Mensual", description: "Participa en un sorteo cada mes", tier: "Gratis" },
-  { id: 2, title: "Descuentos 15%", description: "En toda la tienda K-Suerte", tier: "Premium" },
-  { id: 3, title: "Acceso Prioritario", description: "Pre-venta de entradas exclusivas", tier: "VIP" },
-];
-
 export const EditableContent = () => {
-  const [prizes, setPrizes] = useState<Prize[]>(initialPrizes);
-  const [winners, setWinners] = useState<Winner[]>(initialWinners);
-  const [benefits, setBenefits] = useState<Benefit[]>(initialBenefits);
-  
+  const [loading, setLoading] = useState(true);
+
+  const [prizes, setPrizes] = useState<PrizeRow[]>([]);
+  const [winners, setWinners] = useState<WinnerRow[]>([]);
+  const [benefits, setBenefits] = useState<BenefitRow[]>([]);
+
   const [editingPrize, setEditingPrize] = useState<number | null>(null);
   const [editingWinner, setEditingWinner] = useState<number | null>(null);
   const [editingBenefit, setEditingBenefit] = useState<number | null>(null);
 
-  // Prize handlers
-  const handleEditPrize = (id: number) => setEditingPrize(id);
-  const handleSavePrize = (id: number, updates: Partial<Prize>) => {
-    setPrizes(prizes.map(p => p.id === id ? { ...p, ...updates } : p));
-    setEditingPrize(null);
-    toast.success("Premio actualizado correctamente");
-  };
-  const handleDeletePrize = (id: number) => {
-    setPrizes(prizes.filter(p => p.id !== id));
-    toast.success("Premio eliminado");
-  };
-  const handleAddPrize = () => {
-    const newPrize: Prize = {
-      id: Date.now(),
-      name: "Nuevo Premio",
-      description: "Descripción del premio",
-      value: "S/0"
-    };
-    setPrizes([...prizes, newPrize]);
-    setEditingPrize(newPrize.id);
+  // --------- LOAD ALL ----------
+  const loadAll = async () => {
+    setLoading(true);
+    try {
+      const [pRes, wRes, bRes] = await Promise.all([
+        supabase.from("premios").select("*").order("created_at", { ascending: false }),
+        supabase.from("ganadores").select("*").order("created_at", { ascending: false }),
+        supabase.from("beneficios").select("*").order("created_at", { ascending: false }),
+      ]);
+
+      if (pRes.error) throw pRes.error;
+      if (wRes.error) throw wRes.error;
+      if (bRes.error) throw bRes.error;
+
+      setPrizes((pRes.data as PrizeRow[]) || []);
+      setWinners((wRes.data as WinnerRow[]) || []);
+      setBenefits((bRes.data as BenefitRow[]) || []);
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err?.message || "Error cargando datos");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  // Winner handlers
-  const handleEditWinner = (id: number) => setEditingWinner(id);
-  const handleSaveWinner = (id: number, updates: Partial<Winner>) => {
-    setWinners(winners.map(w => w.id === id ? { ...w, ...updates } : w));
-    setEditingWinner(null);
-    toast.success("Ganador actualizado correctamente");
-  };
-  const handleDeleteWinner = (id: number) => {
-    setWinners(winners.filter(w => w.id !== id));
-    toast.success("Ganador eliminado");
-  };
-  const handleAddWinner = () => {
-    const newWinner: Winner = {
-      id: Date.now(),
-      name: "Nuevo Ganador",
-      prize: "Premio",
-      date: new Date().toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric' })
-    };
-    setWinners([...winners, newWinner]);
-    setEditingWinner(newWinner.id);
+  useEffect(() => {
+  let mounted = true;
+
+  const boot = async () => {
+    // 1) Espera sesión
+    const { data } = await supabase.auth.getSession();
+    const session = data.session;
+
+    // Si NO hay sesión, no cargues nada
+    if (!session) {
+      setLoading(false);
+      return;
+    }
+
+    // 2) Carga datos
+    if (mounted) await loadAll();
   };
 
-  // Benefit handlers
-  const handleEditBenefit = (id: number) => setEditingBenefit(id);
-  const handleSaveBenefit = (id: number, updates: Partial<Benefit>) => {
-    setBenefits(benefits.map(b => b.id === id ? { ...b, ...updates } : b));
-    setEditingBenefit(null);
-    toast.success("Beneficio actualizado correctamente");
+  boot();
+
+  // 3) Cleanup para evitar setState si se desmonta
+  return () => {
+    mounted = false;
   };
-  const handleDeleteBenefit = (id: number) => {
-    setBenefits(benefits.filter(b => b.id !== id));
-    toast.success("Beneficio eliminado");
+}, []);
+
+  // --------- PRIZES ----------
+  const handleAddPrize = async () => {
+    try {
+      const payload = {
+        name: "Nuevo Premio",
+        description: "Descripción del premio",
+        value: "S/0",
+      };
+
+      const { data, error } = await supabase
+        .from("premios")
+        .insert(payload)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      setPrizes((prev) => [data as PrizeRow, ...prev]);
+      setEditingPrize((data as PrizeRow).id);
+      toast.success("Premio creado");
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err?.message || "No se pudo crear el premio");
+    }
   };
-  const handleAddBenefit = () => {
-    const newBenefit: Benefit = {
-      id: Date.now(),
-      title: "Nuevo Beneficio",
-      description: "Descripción del beneficio",
-      tier: "Gratis"
-    };
-    setBenefits([...benefits, newBenefit]);
-    setEditingBenefit(newBenefit.id);
+
+  const handleSavePrize = async (id: number, updates: Partial<PrizeRow>) => {
+    try {
+      const { data, error } = await supabase
+        .from("premios")
+        .update(updates)
+        .eq("id", id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      setPrizes((prev) => prev.map((p) => (p.id === id ? (data as PrizeRow) : p)));
+      setEditingPrize(null);
+      toast.success("Premio actualizado correctamente");
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err?.message || "No se pudo actualizar el premio");
+    }
   };
+
+  const handleDeletePrize = async (id: number) => {
+    try {
+      const { error } = await supabase.from("premios").delete().eq("id", id);
+      if (error) throw error;
+
+      setPrizes((prev) => prev.filter((p) => p.id !== id));
+      toast.success("Premio eliminado");
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err?.message || "No se pudo eliminar el premio");
+    }
+  };
+
+  // --------- WINNERS ----------
+  const handleAddWinner = async () => {
+    try {
+      const payload = {
+        name: "Nuevo Ganador",
+        prize: "Premio",
+        date: new Date().toLocaleDateString("es-PE", { day: "2-digit", month: "short", year: "numeric" }),
+      };
+
+      const { data, error } = await supabase
+        .from("ganadores")
+        .insert(payload)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      setWinners((prev) => [data as WinnerRow, ...prev]);
+      setEditingWinner((data as WinnerRow).id);
+      toast.success("Ganador creado");
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err?.message || "No se pudo crear el ganador");
+    }
+  };
+
+  const handleSaveWinner = async (id: number, updates: Partial<WinnerRow>) => {
+    try {
+      const { data, error } = await supabase
+        .from("ganadores")
+        .update(updates)
+        .eq("id", id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      setWinners((prev) => prev.map((w) => (w.id === id ? (data as WinnerRow) : w)));
+      setEditingWinner(null);
+      toast.success("Ganador actualizado correctamente");
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err?.message || "No se pudo actualizar el ganador");
+    }
+  };
+
+  const handleDeleteWinner = async (id: number) => {
+    try {
+      const { error } = await supabase.from("ganadores").delete().eq("id", id);
+      if (error) throw error;
+
+      setWinners((prev) => prev.filter((w) => w.id !== id));
+      toast.success("Ganador eliminado");
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err?.message || "No se pudo eliminar el ganador");
+    }
+  };
+
+  // --------- BENEFITS ----------
+  const handleAddBenefit = async () => {
+    try {
+      const payload: Omit<BenefitRow, "id"> = {
+        title: "Nuevo Beneficio",
+        description: "Descripción del beneficio",
+        tier: "Gratis",
+      };
+
+      const { data, error } = await supabase
+        .from("beneficios")
+        .insert(payload)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      setBenefits((prev) => [data as BenefitRow, ...prev]);
+      setEditingBenefit((data as BenefitRow).id);
+      toast.success("Beneficio creado");
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err?.message || "No se pudo crear el beneficio");
+    }
+  };
+
+  const handleSaveBenefit = async (id: number, updates: Partial<BenefitRow>) => {
+    try {
+      const { data, error } = await supabase
+        .from("beneficios")
+        .update(updates)
+        .eq("id", id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      setBenefits((prev) => prev.map((b) => (b.id === id ? (data as BenefitRow) : b)));
+      setEditingBenefit(null);
+      toast.success("Beneficio actualizado correctamente");
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err?.message || "No se pudo actualizar el beneficio");
+    }
+  };
+
+  const handleDeleteBenefit = async (id: number) => {
+    try {
+      const { error } = await supabase.from("beneficios").delete().eq("id", id);
+      if (error) throw error;
+
+      setBenefits((prev) => prev.filter((b) => b.id !== id));
+      toast.success("Beneficio eliminado");
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err?.message || "No se pudo eliminar el beneficio");
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="p-6 text-sm text-muted-foreground">
+        Cargando contenido...
+      </div>
+    );
+  }
 
   return (
     <div className="grid gap-6">
@@ -130,17 +287,22 @@ export const EditableContent = () => {
             <Trophy className="w-5 h-5 text-primary" />
             Premios Activos
           </CardTitle>
-          <Button onClick={handleAddPrize} variant="outline" size="sm">
-            <Plus className="w-4 h-4 mr-2" />
-            Agregar Premio
-          </Button>
+          <div className="flex gap-2">
+            <Button onClick={loadAll} variant="outline" size="sm">
+              Recargar
+            </Button>
+            <Button onClick={handleAddPrize} variant="outline" size="sm">
+              <Plus className="w-4 h-4 mr-2" />
+              Agregar Premio
+            </Button>
+          </div>
         </CardHeader>
         <CardContent className="space-y-4">
           {prizes.map((prize) => (
             <div key={prize.id} className="p-4 bg-muted/30 rounded-lg">
               {editingPrize === prize.id ? (
-                <PrizeEditForm 
-                  prize={prize} 
+                <PrizeEditForm
+                  prize={prize}
                   onSave={(updates) => handleSavePrize(prize.id, updates)}
                   onCancel={() => setEditingPrize(null)}
                 />
@@ -152,10 +314,15 @@ export const EditableContent = () => {
                     <Badge variant="secondary" className="mt-2">{prize.value}</Badge>
                   </div>
                   <div className="flex gap-2">
-                    <Button variant="ghost" size="icon" onClick={() => handleEditPrize(prize.id)}>
+                    <Button variant="ghost" size="icon" onClick={() => setEditingPrize(prize.id)}>
                       <Pencil className="w-4 h-4" />
                     </Button>
-                    <Button variant="ghost" size="icon" className="text-destructive" onClick={() => handleDeletePrize(prize.id)}>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-destructive"
+                      onClick={() => handleDeletePrize(prize.id)}
+                    >
                       <Trash2 className="w-4 h-4" />
                     </Button>
                   </div>
@@ -163,6 +330,9 @@ export const EditableContent = () => {
               )}
             </div>
           ))}
+          {prizes.length === 0 && (
+            <p className="text-sm text-muted-foreground">Aún no hay premios.</p>
+          )}
         </CardContent>
       </Card>
 
@@ -182,8 +352,8 @@ export const EditableContent = () => {
           {winners.map((winner) => (
             <div key={winner.id} className="p-4 bg-muted/30 rounded-lg">
               {editingWinner === winner.id ? (
-                <WinnerEditForm 
-                  winner={winner} 
+                <WinnerEditForm
+                  winner={winner}
                   onSave={(updates) => handleSaveWinner(winner.id, updates)}
                   onCancel={() => setEditingWinner(null)}
                 />
@@ -191,7 +361,7 @@ export const EditableContent = () => {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-4">
                     <div className="w-10 h-10 rounded-full bg-gradient-to-br from-primary to-accent flex items-center justify-center text-white font-bold">
-                      {winner.name.charAt(0)}
+                      {winner.name?.charAt(0) ?? "?"}
                     </div>
                     <div>
                       <h4 className="font-medium">{winner.name}</h4>
@@ -201,10 +371,15 @@ export const EditableContent = () => {
                     </div>
                   </div>
                   <div className="flex gap-2">
-                    <Button variant="ghost" size="icon" onClick={() => handleEditWinner(winner.id)}>
+                    <Button variant="ghost" size="icon" onClick={() => setEditingWinner(winner.id)}>
                       <Pencil className="w-4 h-4" />
                     </Button>
-                    <Button variant="ghost" size="icon" className="text-destructive" onClick={() => handleDeleteWinner(winner.id)}>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-destructive"
+                      onClick={() => handleDeleteWinner(winner.id)}
+                    >
                       <Trash2 className="w-4 h-4" />
                     </Button>
                   </div>
@@ -212,6 +387,9 @@ export const EditableContent = () => {
               )}
             </div>
           ))}
+          {winners.length === 0 && (
+            <p className="text-sm text-muted-foreground">Aún no hay ganadores.</p>
+          )}
         </CardContent>
       </Card>
 
@@ -231,8 +409,8 @@ export const EditableContent = () => {
           {benefits.map((benefit) => (
             <div key={benefit.id} className="p-4 bg-muted/30 rounded-lg">
               {editingBenefit === benefit.id ? (
-                <BenefitEditForm 
-                  benefit={benefit} 
+                <BenefitEditForm
+                  benefit={benefit}
                   onSave={(updates) => handleSaveBenefit(benefit.id, updates)}
                   onCancel={() => setEditingBenefit(null)}
                 />
@@ -241,7 +419,7 @@ export const EditableContent = () => {
                   <div>
                     <div className="flex items-center gap-2">
                       <h4 className="font-medium">{benefit.title}</h4>
-                      <Badge 
+                      <Badge
                         variant={benefit.tier === "VIP" ? "default" : benefit.tier === "Premium" ? "secondary" : "outline"}
                         className={benefit.tier === "VIP" ? "bg-gradient-to-r from-yellow-500 to-amber-600" : ""}
                       >
@@ -251,10 +429,15 @@ export const EditableContent = () => {
                     <p className="text-sm text-muted-foreground">{benefit.description}</p>
                   </div>
                   <div className="flex gap-2">
-                    <Button variant="ghost" size="icon" onClick={() => handleEditBenefit(benefit.id)}>
+                    <Button variant="ghost" size="icon" onClick={() => setEditingBenefit(benefit.id)}>
                       <Pencil className="w-4 h-4" />
                     </Button>
-                    <Button variant="ghost" size="icon" className="text-destructive" onClick={() => handleDeleteBenefit(benefit.id)}>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-destructive"
+                      onClick={() => handleDeleteBenefit(benefit.id)}
+                    >
                       <Trash2 className="w-4 h-4" />
                     </Button>
                   </div>
@@ -262,14 +445,25 @@ export const EditableContent = () => {
               )}
             </div>
           ))}
+          {benefits.length === 0 && (
+            <p className="text-sm text-muted-foreground">Aún no hay beneficios.</p>
+          )}
         </CardContent>
       </Card>
     </div>
   );
 };
 
-// Edit Forms
-const PrizeEditForm = ({ prize, onSave, onCancel }: { prize: Prize; onSave: (updates: Partial<Prize>) => void; onCancel: () => void }) => {
+// --------- EDIT FORMS ----------
+const PrizeEditForm = ({
+  prize,
+  onSave,
+  onCancel,
+}: {
+  prize: PrizeRow;
+  onSave: (updates: Partial<PrizeRow>) => void;
+  onCancel: () => void;
+}) => {
   const [name, setName] = useState(prize.name);
   const [description, setDescription] = useState(prize.description);
   const [value, setValue] = useState(prize.value);
@@ -291,7 +485,15 @@ const PrizeEditForm = ({ prize, onSave, onCancel }: { prize: Prize; onSave: (upd
   );
 };
 
-const WinnerEditForm = ({ winner, onSave, onCancel }: { winner: Winner; onSave: (updates: Partial<Winner>) => void; onCancel: () => void }) => {
+const WinnerEditForm = ({
+  winner,
+  onSave,
+  onCancel,
+}: {
+  winner: WinnerRow;
+  onSave: (updates: Partial<WinnerRow>) => void;
+  onCancel: () => void;
+}) => {
   const [name, setName] = useState(winner.name);
   const [prize, setPrize] = useState(winner.prize);
   const [date, setDate] = useState(winner.date);
@@ -313,18 +515,26 @@ const WinnerEditForm = ({ winner, onSave, onCancel }: { winner: Winner; onSave: 
   );
 };
 
-const BenefitEditForm = ({ benefit, onSave, onCancel }: { benefit: Benefit; onSave: (updates: Partial<Benefit>) => void; onCancel: () => void }) => {
+const BenefitEditForm = ({
+  benefit,
+  onSave,
+  onCancel,
+}: {
+  benefit: BenefitRow;
+  onSave: (updates: Partial<BenefitRow>) => void;
+  onCancel: () => void;
+}) => {
   const [title, setTitle] = useState(benefit.title);
   const [description, setDescription] = useState(benefit.description);
-  const [tier, setTier] = useState<Benefit["tier"]>(benefit.tier);
+  const [tier, setTier] = useState<Tier>(benefit.tier);
 
   return (
     <div className="space-y-3">
       <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Título del beneficio" />
       <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Descripción" />
-      <select 
-        value={tier} 
-        onChange={(e) => setTier(e.target.value as Benefit["tier"])}
+      <select
+        value={tier}
+        onChange={(e) => setTier(e.target.value as Tier)}
         className="w-full p-2 rounded-md border bg-background text-foreground"
       >
         <option value="Gratis">Gratis</option>

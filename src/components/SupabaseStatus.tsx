@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { CheckCircle, AlertCircle } from 'lucide-react';
+import { useEffect, useState } from "react";
+import { supabase } from "@/lib/supabase";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { CheckCircle, AlertCircle } from "lucide-react";
 
 export function SupabaseStatus() {
   const [status, setStatus] = useState<{
@@ -13,40 +13,76 @@ export function SupabaseStatus() {
     connected: false,
     user: null,
     tables: {},
-    message: 'Verificando...',
+    message: "🔄 Verificando conexión Supabase...",
   });
 
   useEffect(() => {
     const checkConnection = async () => {
       try {
-        // Test 1: Obtener usuario actual
-        const { data: { user } } = await supabase.auth.getUser();
+        console.log("🔵 Iniciando test Supabase...");
 
-        // Test 2: Verificar acceso a tablas
-        const tableNames = ['usuarios', 'productos', 'sorteos', 'eventos', 'noticias'];
+        // ✅ Test 1: Ping básico a Supabase (Auth)
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        console.log("👤 Usuario actual:", user);
+        if (userError) console.log("⚠️ Auth error:", userError);
+
+        // ✅ Test 2: Verificar acceso a tablas
+        const tableNames = [
+          "usuarios",
+          "productos",
+          "sorteos",
+          "eventos",
+          "noticias",
+        ];
+
         const tables: Record<string, boolean> = {};
 
         for (const table of tableNames) {
-          const { error } = await supabase
-            .from(table)
-            .select('count');
-          tables[table] = !error;
+          try {
+            console.log(`📊 Probando tabla: ${table}`);
+
+            const { error } = await supabase
+              .from(table)
+              .select("*")
+              .limit(1);
+
+            if (error) {
+              console.log(`❌ Error en tabla ${table}:`, error.message);
+              tables[table] = false;
+            } else {
+              console.log(`✅ Tabla OK: ${table}`);
+              tables[table] = true;
+            }
+          } catch (err) {
+            console.log(`❌ Error crítico tabla ${table}:`, err);
+            tables[table] = false;
+          }
         }
 
-        const allTablesOk = Object.values(tables).every(v => v);
+        const allTablesOk = Object.values(tables).every(Boolean);
+
+        console.log("📊 Resultado final tablas:", tables);
 
         setStatus({
           connected: allTablesOk,
           user,
           tables,
-          message: allTablesOk ? '✅ Supabase conectado correctamente' : '⚠️ Algunas tablas no están disponibles',
+          message: allTablesOk
+            ? "✅ Supabase conectado correctamente"
+            : "⚠️ Supabase conectado pero algunas tablas fallan",
         });
       } catch (error: any) {
+        console.log("💥 Error conexión Supabase:", error);
+
         setStatus({
           connected: false,
           user: null,
           tables: {},
-          message: `❌ Error: ${error.message}`,
+          message: `❌ Error conexión: ${error.message}`,
         });
       }
     };
@@ -56,14 +92,14 @@ export function SupabaseStatus() {
 
   return (
     <div className="p-4 space-y-3">
-      <Alert variant={status.connected ? 'default' : 'destructive'}>
+      <Alert variant={status.connected ? "default" : "destructive"}>
         <AlertCircle className="h-4 w-4" />
         <AlertDescription>{status.message}</AlertDescription>
       </Alert>
 
       {status.user && (
         <div className="text-sm">
-          <p>👤 Usuario: {status.user.email}</p>
+          <p>👤 Usuario logueado: {status.user.email}</p>
         </div>
       )}
 
